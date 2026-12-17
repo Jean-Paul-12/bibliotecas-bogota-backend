@@ -62,11 +62,24 @@ async def send_message(
             location=location,
         )
     except APIStatusError as exc:
-        logger.exception("OpenAI falló en /chat (modelo=%s)", settings.openai_model)
+        logger.exception(
+            "OpenAI falló en /chat (modelo=%s, status=%s): %s",
+            settings.openai_model,
+            exc.status_code,
+            exc.message,
+        )
+        if exc.status_code == 401:
+            motivo = "La OPENAI_API_KEY es inválida o no está configurada."
+        elif exc.status_code == 429:
+            motivo = "Se agotó la cuota o el límite de peticiones de la API de OpenAI."
+        elif exc.status_code in (400, 403, 404):
+            motivo = (
+                f"El modelo «{settings.openai_model}» no existe, no está disponible "
+                "para tu cuenta o rechazó los parámetros. Revisa OPENAI_MODEL."
+            )
+        else:
+            motivo = "OpenAI no respondió correctamente. Intenta de nuevo en unos minutos."
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=(
-                f"No pude usar el modelo «{settings.openai_model}» en OpenAI. "
-                "Revisa OPENAI_MODEL en el .env o la cuota de la API."
-            ),
+            detail=f"{motivo} (OpenAI status {exc.status_code})",
         ) from exc
