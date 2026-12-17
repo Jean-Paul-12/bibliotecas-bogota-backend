@@ -18,10 +18,6 @@ services:
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
-      - key: JWT_SECRET
-        generateValue: true
-      - key: JWT_EXPIRES_MINUTES
-        value: "10080"
       - key: CORS_ORIGINS
         sync: false
       - key: RATE_LIMIT

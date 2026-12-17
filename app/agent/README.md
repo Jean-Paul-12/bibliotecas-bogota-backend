@@ -1,9 +1,22 @@
 ﻿# Módulo `app.agent`
 
-Código del agente **Biblio**. La documentación canónica está en el repositorio:
+Código del agente **Biblio**. La documentación canónica está en `docs/` de este repositorio:
 
-- Flujo e intents: [`docs/AGENT.md`](../../docs/AGENT.md)
+- Flujo, intents y tools: [`docs/AGENT.md`](../../docs/AGENT.md)
 - Arquitectura: [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md)
-- Skill Cursor: [`.cursor/skills/biblio-agent/SKILL.md`](../../../../.cursor/skills/biblio-agent/SKILL.md)
+- Integraciones (OpenAI, Supabase, Tavily): [`docs/INTEGRATIONS.md`](../../docs/INTEGRATIONS.md)
 
-Punto de entrada del turno: `orchestrator.py`.
+## Mapa del módulo
+
+| Archivo / carpeta | Rol |
+|---|---|
+| `orchestrator.py` | Punto de entrada de un turno: guardrail → clasificar → tools → redactar → guardrail |
+| `reserva_flow.py` | Flujo determinista de reserva (libro → sede → propuesta) |
+| `schemas.py` | `IntentClassification` (Structured Output) y `ConversationState` |
+| `memory.py`, `conversation_memory.py` | Resolución de ordinales y memoria de la conversación |
+| `author_query.py` | Normalización de búsquedas por autor/título/tema |
+| `openai_compat.py` | Parámetros compatibles por modelo de OpenAI |
+| `prompts/` | Prompts versionados (`classifier_v1.md`, `composer_v1.md`, `composer_literario_v1.md`) |
+| `tools/` | Tools deterministas y `registry.py` |
+| `guardrails/` | Entrada, salida, acciones, gobernanza y filtro de web literaria |
+| `rag/` | Embeddings, recuperación (pgvector) e ingesta |
