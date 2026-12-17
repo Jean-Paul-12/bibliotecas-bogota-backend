@@ -2,12 +2,14 @@ services:
   - type: web
     name: bibliotecas-bogota-api
     env: python
-    region: oregon
+    region: ohio   # Supabase del proyecto está en us-east-2
     plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
       - key: OPENAI_API_KEY
         sync: false
       - key: OPENAI_MODEL
