@@ -1,0 +1,20 @@
+# Secretos: nunca al repo
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+
+# SO / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

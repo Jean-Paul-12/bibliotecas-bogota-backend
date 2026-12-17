@@ -1,0 +1,38 @@
+services:
+  - type: web
+    name: bibliotecas-bogota-api
+    env: python
+    region: oregon
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      - key: OPENAI_EMBEDDING_MODEL
+        value: text-embedding-3-small
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_MINUTES
+        value: "10080"
+      - key: CORS_ORIGINS
+        sync: false
+      - key: RATE_LIMIT
+        value: "60/minute"
+      - key: DATA_RETENTION_DAYS
+        value: "1095"
+      - key: CONSENT_VERSION
+        value: "1.0.0"
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: TAVILY_MAX_RESULTS
+        value: "5"
+      - key: ENVIRONMENT
+        value: production

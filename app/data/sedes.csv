@@ -1,0 +1,7 @@
+id,nombre,direccion,horario,latitud,longitud
+1,Sede Chapinero,Calle 61 # 9-41,Lun a Sáb 8:00-20:00; Dom 10:00-16:00,4.6489,-74.0636
+2,Sede Usaquén,Carrera 6 # 119-12,Lun a Sáb 9:00-19:00; Dom 10:00-16:00,4.6953,-74.0315
+3,Sede Suba,Calle 145 # 91-19,Lun a Vie 8:00-19:00; Sáb 9:00-15:00,4.7413,-74.0841
+4,Sede Kennedy,Carrera 78 # 38-10 Sur,Lun a Sáb 8:00-19:00,4.6198,-74.1526
+5,Sede Teusaquillo,Carrera 24 # 40-55,Lun a Sáb 8:00-20:00; Dom 10:00-17:00,4.6292,-74.0738
+6,Sede La Candelaria,Calle 12 # 4-31,Lun a Vie 9:00-18:00; Sáb 9:00-14:00,4.5978,-74.0717
