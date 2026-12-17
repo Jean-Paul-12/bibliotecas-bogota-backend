@@ -14,9 +14,13 @@ def model_uses_max_completion_tokens(model: str) -> bool:
 
 
 def model_supports_temperature(model: str) -> bool:
-    """Modelos que aceptan ``temperature`` distinta al default."""
+    """Modelos que aceptan ``temperature`` distinta al default.
+
+    Los modelos de razonamiento (o-series, gpt-5/gpt-6 y variantes como ``luna``)
+    solo admiten el valor por defecto; enviar ``temperature`` provoca un 400.
+    """
     m = _model_key(model)
-    if m.startswith("o1") or m.startswith("o3"):
+    if m.startswith(("o1", "o3", "o4", "gpt-5", "gpt-6")) or "luna" in m:
         return False
     return True
 
