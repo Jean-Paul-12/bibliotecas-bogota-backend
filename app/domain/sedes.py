@@ -32,6 +32,7 @@ class BadgeItem(BaseModel):
         descripcion: Descripción de cómo se obtiene.
         icono: Nombre del icono SVG.
         obtenida_at: Fecha en que se obtuvo (None si no se ha obtenido).
+        nueva: True si se obtuvo y el usuario aún no vio la felicitación.
     """
 
     badge_id: str
@@ -39,6 +40,7 @@ class BadgeItem(BaseModel):
     descripcion: str
     icono: str
     obtenida_at: str | None = None
+    nueva: bool = False
 
 
 class PassportResponse(BaseModel):

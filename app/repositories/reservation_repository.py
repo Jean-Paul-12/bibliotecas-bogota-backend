@@ -20,6 +20,7 @@ from fastapi import HTTPException, status
 from app.core.database import get_supabase_client
 from app.core.logging import get_logger
 from app.domain.reservations import ShelfItem
+from app.services.badges import otorgar_insignia
 
 logger = get_logger(__name__)
 
@@ -50,13 +51,7 @@ def _liberar_ejemplar(client: Any, ejemplar_id: Optional[int]) -> None:
 
 def _otorgar_insignia(client: Any, user_id: str, badge_id: str) -> None:
     """Otorga una insignia del Pasaporte Lector (idempotente)."""
-    try:
-        client.table("user_badges").upsert(
-            {"user_id": user_id, "badge_id": badge_id},
-            on_conflict="user_id,badge_id",
-        ).execute()
-    except Exception as exc:  # pragma: no cover - la insignia es secundaria
-        logger.error("No se pudo otorgar la insignia %s: %s", badge_id, exc)
+    otorgar_insignia(client, user_id, badge_id)
 
 
 async def confirm_reservation(

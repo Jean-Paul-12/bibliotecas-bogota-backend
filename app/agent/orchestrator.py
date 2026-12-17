@@ -66,6 +66,7 @@ from app.domain.chat import (
     RecomendacionItem,
     SedeMapaItem,
 )
+from app.services.badges import evaluar_insignias_consulta
 from app.services.reglamento_catalog import (
     build_reglamento_tool_payload,
     detect_reglamento_tema,
@@ -941,6 +942,8 @@ async def run_turn(
     # Actualizar perfil del usuario con libros vistos
     if nuevos_ids:
         _update_user_profile(client, user_id, nuevos_ids, new_state)
+        # Pasaporte Lector: insignias por explorar géneros / literatura latinoamericana
+        evaluar_insignias_consulta(client, user_id)
 
     reglamento_seccion = None
     if tool_data.get("secciones"):

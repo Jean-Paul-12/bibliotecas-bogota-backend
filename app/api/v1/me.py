@@ -11,41 +11,13 @@ from app.core.dependencies import CurrentUserID
 from app.domain.reservations import ShelfItem
 from app.domain.sedes import PassportResponse, BadgeItem
 from app.repositories.reservation_repository import get_user_shelf, shelf_item_from_row
+from app.services.badges import ALL_BADGES, otorgar_insignia
 from app.repositories.user_repository import delete_user_data
 from app.core.database import get_supabase_client
 from app.core.logging import get_logger
 
 router = APIRouter()
 logger = get_logger(__name__)
-
-# ── Definición de insignias disponibles ───────────────────────────────────────
-
-ALL_BADGES = [
-    BadgeItem(
-        badge_id="primera_reserva",
-        nombre="Primera reserva",
-        descripcion="Confirmaste tu primera reserva de libro.",
-        icono="bookmark",
-    ),
-    BadgeItem(
-        badge_id="explorador_generos",
-        nombre="Explorador de géneros",
-        descripcion="Consultaste libros de 3 géneros distintos.",
-        icono="compass",
-    ),
-    BadgeItem(
-        badge_id="lector_latinoamericano",
-        nombre="Lector latinoamericano",
-        descripcion="Exploraste la literatura latinoamericana del catálogo.",
-        icono="globe",
-    ),
-    BadgeItem(
-        badge_id="test_completado",
-        nombre="¿Qué leo hoy?",
-        descripcion="Completaste el test lector.",
-        icono="star",
-    ),
-]
 
 
 @router.get(
@@ -94,13 +66,16 @@ async def get_passport(user_id: CurrentUserID) -> PassportResponse:
         .eq("user_id", user_id)
         .execute()
     )
-    obtained_badges = {b["badge_id"]: b["created_at"] for b in (badges_result.data or [])}
+    obtained_rows = {b["badge_id"]: b for b in (badges_result.data or [])}
 
-    # Enriquecer las definiciones con la fecha de obtención
+    # Enriquecer las definiciones con la fecha de obtención y si es nueva
     badges_response: List[BadgeItem] = []
     for badge in ALL_BADGES:
         b = badge.model_copy()
-        b.obtenida_at = obtained_badges.get(badge.badge_id)
+        row = obtained_rows.get(badge.badge_id)
+        if row:
+            b.obtenida_at = row["created_at"]
+            b.nueva = not row.get("vista", True)
         badges_response.append(b)
 
     # Sedes visitadas (sedes donde se han recogido libros)
@@ -127,6 +102,46 @@ async def get_passport(user_id: CurrentUserID) -> PassportResponse:
         sedes_visitadas=sedes_visitadas,
         total_reservas=total_result.count or 0,
     )
+
+
+@router.post(
+    "/passport/vistas",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Marcar las insignias nuevas como vistas",
+    description="Se llama al cerrar la felicitación; apaga la notificación del icono.",
+)
+async def mark_badges_seen(user_id: CurrentUserID) -> None:
+    """Marca como vistas todas las insignias pendientes de felicitación.
+
+    Args:
+        user_id: UUID del usuario autenticado.
+    """
+    client = get_supabase_client()
+    (
+        client.table("user_badges")
+        .update({"vista": True})
+        .eq("user_id", user_id)
+        .eq("vista", False)
+        .execute()
+    )
+
+
+@router.post(
+    "/quiz/completado",
+    summary="Registrar que el usuario completó el test «¿Qué leo hoy?»",
+    description="Otorga la insignia `test_completado` (idempotente).",
+)
+async def quiz_completed(user_id: CurrentUserID) -> dict:
+    """Otorga la insignia del test lector.
+
+    Args:
+        user_id: UUID del usuario autenticado.
+
+    Returns:
+        ``{"nueva": True}`` si la insignia se otorgó ahora.
+    """
+    client = get_supabase_client()
+    return {"nueva": otorgar_insignia(client, user_id, "test_completado")}
 
 
 @router.delete(

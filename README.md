@@ -60,6 +60,7 @@ En **SQL Editor** ejecuta, **en este orden**:
 
 1. [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql): tablas, pgvector, `match_documents`, RLS.
 2. [`supabase/migrations/0002_reservation_lifecycle.sql`](supabase/migrations/0002_reservation_lifecycle.sql): estados de reserva (`reservada`, `en_prestamo`, `devuelta`, …).
+3. [`supabase/migrations/0003_badges_seen.sql`](supabase/migrations/0003_badges_seen.sql): columna `user_badges.vista` (notificación de insignias nuevas).
 
 ### 5. Cargar datos (una sola vez)
 
@@ -134,7 +135,9 @@ Registro/ingreso **solo por correo** (sin contraseña):
 | POST | `/reservations/{pending_id}/cancel` | ✓ | Descartar la propuesta |
 | POST | `/reservations/{reservation_id}/estado` | ✓ | Simular `recoger` / `devolver` / `cancelar` |
 | GET | `/me/shelf` | ✓ | Mi Estantería (reservas y su estado) |
-| GET | `/me/passport` | ✓ | Pasaporte Lector (insignias) |
+| GET | `/me/passport` | ✓ | Pasaporte Lector (insignias; `nueva` = aún sin felicitar) |
+| POST | `/me/passport/vistas` | ✓ | Marca las insignias nuevas como vistas |
+| POST | `/me/quiz/completado` | ✓ | Otorga la insignia del test «¿Qué leo hoy?» |
 | DELETE | `/me` | ✓ | Eliminar mis datos (derecho de supresión) |
 | GET | `/sedes` | — | Sedes con coordenadas (mapa) |
 | GET | `/reglamento/sections` | — | Secciones del reglamento |
@@ -236,7 +239,7 @@ app/
     rag/                 # embeddings, retriever, ingest
   data/                  # libros.csv, sedes.csv, ejemplares.csv, reglamento.md
 scripts/                 # seed.py, build_catalog_sql.py
-supabase/migrations/     # 0001_init.sql, 0002_reservation_lifecycle.sql
+supabase/migrations/     # 0001_init.sql, 0002_reservation_lifecycle.sql, 0003_badges_seen.sql
 docs/                    # AGENT, ARCHITECTURE, GOVERNANCE, INTEGRATIONS
 tests/
 ```
