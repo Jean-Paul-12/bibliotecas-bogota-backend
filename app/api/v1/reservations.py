@@ -7,10 +7,17 @@ reserve libros sin el consentimiento explícito del usuario.
 from fastapi import APIRouter, Depends, status
 
 from app.core.dependencies import CurrentUserID
-from app.domain.reservations import ReservaAccionRequest, ReservationResponse, ShelfItem
+from app.domain.reservations import (
+    ReservaAccionRequest,
+    ReservaReagendarRequest,
+    ReservationConfirmRequest,
+    ReservationResponse,
+    ShelfItem,
+)
 from app.repositories.reservation_repository import (
     cancel_reservation,
     confirm_reservation,
+    reagendar_reserva,
     shelf_item_from_row,
     update_reservation_status,
 )
@@ -31,6 +38,7 @@ router = APIRouter()
 )
 async def confirm(
     pending_id: str,
+    body: ReservationConfirmRequest,
     user_id: CurrentUserID,
 ) -> ReservationResponse:
     """Confirmar una reserva pendiente.
@@ -42,7 +50,13 @@ async def confirm(
     Returns:
         ReservationResponse con el resultado.
     """
-    result = await confirm_reservation(pending_id, user_id)
+    result = await confirm_reservation(
+        pending_id,
+        user_id,
+        body.fecha_recogida,
+        body.conversation_id,
+        body.acepta_devolucion_anticipada,
+    )
     return ReservationResponse(
         reservation_id=result.get("reservation_id"),
         status=result["status"],
@@ -50,6 +64,8 @@ async def confirm(
         sede_nombre=result.get("sede_nombre", ""),
         sede_direccion=result.get("sede_direccion"),
         fecha_limite_recogida=result.get("fecha_limite_recogida"),
+        fecha_recogida=result.get("fecha_recogida"),
+        fecha_devolucion_prevista=result.get("fecha_devolucion_prevista"),
         mensaje=result["mensaje"],
     )
 
@@ -110,4 +126,25 @@ async def change_status(
         La reserva actualizada como ``ShelfItem``.
     """
     updated = await update_reservation_status(reservation_id, user_id, body.accion)
+    return shelf_item_from_row(updated)
+
+
+@router.post(
+    "/{reservation_id}/reagendar",
+    response_model=ShelfItem,
+    summary="Reagendar la fecha de recogida",
+    description=(
+        "Cambia el día de recogida de una reserva que aún no se ha retirado. "
+        "Falla si otra persona ya tiene ese libro en esa sede para fechas que se cruzan."
+    ),
+)
+async def reagendar(
+    reservation_id: str,
+    body: ReservaReagendarRequest,
+    user_id: CurrentUserID,
+) -> ShelfItem:
+    """Reagendar la recogida de una reserva propia."""
+    updated = await reagendar_reserva(
+        reservation_id, user_id, body.fecha_recogida, body.acepta_devolucion_anticipada
+    )
     return shelf_item_from_row(updated)
