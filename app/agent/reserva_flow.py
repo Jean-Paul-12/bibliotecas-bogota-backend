@@ -186,7 +186,7 @@ async def preparar_reserva(
     data["reserva_mensaje"] = (
         f"¡Listo, {n}! 🎉 Dejé preparada tu reserva de **{titulo}** en **{elegida['nombre']}**.\n\n"
         f"Confírmala con el botón de abajo (la propuesta vence en 10 minutos). "
-        f"Al confirmar tendrás **{RECOGIDA_DIAS} días** para recogerlo y luego "
-        f"**{PRESTAMO_DIAS} días** de préstamo. Podrás agregar el recordatorio a tu calendario."
+        "Elige si lo recoges **hoy** o una **fecha específica**, y confírmalo. "
+        f"Después tendrás **{PRESTAMO_DIAS} días** de préstamo, contados desde el día de recogida."
     )
     return data

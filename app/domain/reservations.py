@@ -21,13 +21,31 @@ ReservaAccion = Literal["recoger", "devolver", "cancelar"]
 
 
 class ReservationConfirmRequest(BaseModel):
-    """Payload para confirmar o cancelar una reserva pendiente.
+    """Payload para confirmar una reserva pendiente.
 
     Attributes:
-        pending_id: UUID de la acción pendiente a confirmar.
+        fecha_recogida: Día en que la persona recogerá el libro (YYYY-MM-DD).
+        conversation_id: Conversación donde dejar el mensaje de confirmación.
     """
 
-    pending_id: str = Field(description="UUID de la acción pendiente.")
+    fecha_recogida: str = Field(description="Fecha de recogida (YYYY-MM-DD).")
+    conversation_id: Optional[str] = Field(
+        default=None, description="Conversación activa, para guardar la confirmación."
+    )
+    acepta_devolucion_anticipada: bool = Field(
+        default=False,
+        description="True si la persona acepta devolver antes de 15 días por otra reserva.",
+    )
+
+
+class ReservaReagendarRequest(BaseModel):
+    """Nueva fecha de recogida de una reserva que aún no se ha retirado."""
+
+    fecha_recogida: str = Field(description="Nueva fecha de recogida (YYYY-MM-DD).")
+    acepta_devolucion_anticipada: bool = Field(
+        default=False,
+        description="True si acepta devolver antes de 15 días por otra reserva.",
+    )
 
 
 class ReservationResponse(BaseModel):
@@ -46,7 +64,7 @@ class ReservationResponse(BaseModel):
     reservation_id: Optional[str] = Field(
         default=None, description="UUID de la reserva creada."
     )
-    status: Literal["confirmada", "cancelada", "expirada"] = Field(
+    status: Literal["confirmada", "cancelada", "expirada", "conflicto", "requiere_aceptacion"] = Field(
         description="Estado resultante."
     )
     libro_titulo: str = Field(description="Título del libro.")
@@ -56,6 +74,12 @@ class ReservationResponse(BaseModel):
     )
     fecha_limite_recogida: Optional[str] = Field(
         default=None, description="Fecha límite de recogida (ISO)."
+    )
+    fecha_recogida: Optional[str] = Field(
+        default=None, description="Día elegido para recoger (YYYY-MM-DD)."
+    )
+    fecha_devolucion_prevista: Optional[str] = Field(
+        default=None, description="Último día para devolver (YYYY-MM-DD)."
     )
     mensaje: str = Field(description="Mensaje informativo.")
 
@@ -98,6 +122,7 @@ class ShelfItem(BaseModel):
     status: str
     fecha_reserva: Optional[str] = None
     fecha_limite: Optional[str] = None
+    fecha_recogida_programada: Optional[str] = None
     fecha_recogida: Optional[str] = None
     fecha_limite_devolucion: Optional[str] = None
     fecha_devuelta: Optional[str] = None

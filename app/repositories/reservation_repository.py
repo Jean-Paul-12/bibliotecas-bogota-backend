@@ -21,11 +21,21 @@ from app.core.database import get_supabase_client
 from app.core.logging import get_logger
 from app.domain.reservations import ShelfItem
 from app.services.badges import otorgar_insignia
+from app.services.reserva_fechas import (
+    BOGOTA,
+    PRESTAMO_DIAS,
+    fecha_bogota,
+    hoy_bogota,
+    mensaje_choque,
+    mensaje_confirmacion,
+    mensaje_devolucion_anticipada,
+    plan_prestamo,
+    validar_fecha_recogida,
+)
 
 logger = get_logger(__name__)
 
-RECOGIDA_DIAS = 3  # Reglamento: se guarda 3 días en la sede
-PRESTAMO_DIAS = 15  # Reglamento: cada préstamo dura 15 días calendario
+RECOGIDA_DIAS = 3  # Referencia del reglamento; la fecha la elige el usuario
 
 _TRANSICIONES: Dict[str, Dict[str, str]] = {
     # accion -> {estado_actual: estado_nuevo}
@@ -49,6 +59,65 @@ def _liberar_ejemplar(client: Any, ejemplar_id: Optional[int]) -> None:
     ).eq("id", ejemplar_id).execute()
 
 
+def _fin_del_dia(recogida) -> datetime:
+    """Vencimiento de la recogida: 23:59 del día elegido, hora de Bogotá."""
+    return datetime(
+        recogida.year, recogida.month, recogida.day, 23, 59, tzinfo=BOGOTA
+    )
+
+
+def _contexto_sede(client: Any, libro_id: int, sede_id: int) -> tuple[int, list, list]:
+    """Copias del libro en la sede, préstamos ajenos a la app y reservas activas."""
+    ejemplares = (
+        client.table("ejemplares")
+        .select("id, estado, fecha_devolucion")
+        .eq("libro_id", libro_id)
+        .eq("sede_id", sede_id)
+        .execute()
+    ).data or []
+    reservas = (
+        client.table("reservations")
+        .select("id, status, ejemplar_id, fecha_limite_recogida, fecha_recogida, fecha_limite_devolucion")
+        .eq("libro_id", libro_id)
+        .eq("sede_id", sede_id)
+        .in_("status", ["reservada", "en_prestamo"])
+        .execute()
+    ).data or []
+    ids_app = {r.get("ejemplar_id") for r in reservas if r.get("ejemplar_id")}
+    hoy = hoy_bogota()
+    prestamos_ajenos = []
+    for ej in ejemplares:
+        if ej.get("estado") != "prestado" or ej.get("id") in ids_app:
+            continue
+        fin = fecha_bogota(ej.get("fecha_devolucion")) or hoy
+        prestamos_ajenos.append((hoy, max(fin, hoy)))
+    return len(ejemplares), prestamos_ajenos, reservas
+
+
+def _guardar_confirmacion(client: Any, user_id: str, conversation_id: Optional[str], texto: str) -> None:
+    """Deja el mensaje de confirmación en la conversación, si es del usuario."""
+    if not conversation_id:
+        return
+    conv = (
+        client.table("conversations")
+        .select("id")
+        .eq("id", conversation_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    ).data
+    if not conv:
+        return
+    ahora = _now().isoformat()
+    client.table("messages").insert({
+        "id": str(uuid.uuid4()),
+        "conversation_id": conversation_id,
+        "role": "assistant",
+        "content": texto,
+        "created_at": ahora,
+    }).execute()
+
+
 def _otorgar_insignia(client: Any, user_id: str, badge_id: str) -> None:
     """Otorga una insignia del Pasaporte Lector (idempotente)."""
     otorgar_insignia(client, user_id, badge_id)
@@ -57,6 +126,9 @@ def _otorgar_insignia(client: Any, user_id: str, badge_id: str) -> None:
 async def confirm_reservation(
     pending_id: str,
     user_id: str,
+    fecha_recogida: str,
+    conversation_id: Optional[str] = None,
+    acepta_devolucion_anticipada: bool = False,
 ) -> Dict[str, Any]:
     """Confirma una reserva pendiente y la persiste en ``reservations``.
 
@@ -98,44 +170,60 @@ async def confirm_reservation(
     libro_id = payload.get("libro_id")
     sede_id = payload.get("sede_id")
 
-    # Apartar un ejemplar disponible (revalidar: pudo cambiar tras la propuesta)
-    ejemplar = (
-        client.table("ejemplares")
-        .select("id")
-        .eq("libro_id", libro_id)
-        .eq("sede_id", sede_id)
-        .eq("estado", "disponible")
-        .limit(1)
-        .execute()
-    ).data
-    if not ejemplar:
-        client.table("pending_actions").update({"status": "cancelada"}).eq("id", pending_id).execute()
+    try:
+        recogida = datetime.strptime(fecha_recogida, "%Y-%m-%d").date()
+    except ValueError:
         return {
-            "status": "cancelada",
+            "status": "conflicto",
             "libro_titulo": libro_titulo,
             "sede_nombre": sede_nombre,
-            "mensaje": "Ya no hay un ejemplar disponible en esa sede. Pídeme buscar otra sede.",
+            "mensaje": "La fecha de recogida no es válida.",
         }
-    ejemplar_id = ejemplar[0]["id"]
+    error_fecha = validar_fecha_recogida(recogida)
+    if error_fecha:
+        return {
+            "status": "conflicto",
+            "libro_titulo": libro_titulo,
+            "sede_nombre": sede_nombre,
+            "mensaje": error_fecha,
+        }
 
-    fecha_limite = _now() + timedelta(days=RECOGIDA_DIAS)
-    # El ejemplar queda apartado; volvería a estar libre tras recoger + préstamo
-    client.table("ejemplares").update({
-        "estado": "prestado",
-        "fecha_devolucion": (fecha_limite + timedelta(days=PRESTAMO_DIAS)).date().isoformat(),
-    }).eq("id", ejemplar_id).eq("estado", "disponible").execute()
+    total, prestamos_ajenos, activas = _contexto_sede(client, libro_id, sede_id)
+    plan = plan_prestamo(recogida, activas, total, prestamos_ajenos)
+    if not plan.posible or plan.devolucion is None:
+        return {
+            "status": "conflicto",
+            "libro_titulo": libro_titulo,
+            "sede_nombre": sede_nombre,
+            "mensaje": mensaje_choque(libro_titulo, sede_nombre, recogida, plan.ocupada_desde),
+        }
+    if plan.anticipada and not acepta_devolucion_anticipada:
+        return {
+            "status": "requiere_aceptacion",
+            "libro_titulo": libro_titulo,
+            "sede_nombre": sede_nombre,
+            "fecha_recogida": recogida.isoformat(),
+            "fecha_devolucion_prevista": plan.devolucion.isoformat(),
+            "mensaje": mensaje_devolucion_anticipada(
+                libro_titulo, sede_nombre, recogida, plan.devolucion
+            ),
+        }
 
+    fecha_limite = _fin_del_dia(recogida)
+    devolucion = plan.devolucion
     reservation_id = str(uuid.uuid4())
     client.table("reservations").insert({
         "id": reservation_id,
         "user_id": user_id,
         "libro_id": libro_id,
         "sede_id": sede_id,
-        "ejemplar_id": ejemplar_id,
         "libro_titulo": libro_titulo,
         "sede_nombre": sede_nombre,
         "status": "reservada",
         "fecha_limite_recogida": fecha_limite.isoformat(),
+        "fecha_limite_devolucion": datetime(
+            devolucion.year, devolucion.month, devolucion.day, 23, 59, tzinfo=BOGOTA
+        ).isoformat(),
         "created_at": _now().isoformat(),
     }).execute()
 
@@ -146,10 +234,12 @@ async def confirm_reservation(
         client.table("sedes").select("direccion").eq("id", sede_id).limit(1).execute()
     ).data
     sede_direccion = sede_row[0]["direccion"] if sede_row else None
+    mensaje = mensaje_confirmacion(libro_titulo, sede_nombre, recogida, devolucion)
+    _guardar_confirmacion(client, user_id, conversation_id, mensaje)
 
     logger.info(
-        "Reserva confirmada: id=%s libro=%r sede=%r user=%s",
-        reservation_id, libro_titulo, sede_nombre, user_id,
+        "Reserva confirmada: id=%s libro=%r sede=%r fecha=%s user=%s",
+        reservation_id, libro_titulo, sede_nombre, recogida.isoformat(), user_id,
     )
 
     return {
@@ -159,10 +249,9 @@ async def confirm_reservation(
         "sede_nombre": sede_nombre,
         "sede_direccion": sede_direccion,
         "fecha_limite_recogida": fecha_limite.isoformat(),
-        "mensaje": (
-            f"Tu reserva de «{libro_titulo}» en {sede_nombre} quedó confirmada. "
-            f"Tienes {RECOGIDA_DIAS} días para recogerlo."
-        ),
+        "fecha_recogida": recogida.isoformat(),
+        "fecha_devolucion_prevista": devolucion.isoformat(),
+        "mensaje": mensaje,
     }
 
 
@@ -266,6 +355,10 @@ def _enriquecer(client: Any, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]
 
 def shelf_item_from_row(r: Dict[str, Any]) -> ShelfItem:
     """Convierte una fila de ``reservations`` (enriquecida) en ``ShelfItem``."""
+    programada = r.get("fecha_recogida_programada")
+    if not programada:
+        dia = fecha_bogota(r.get("fecha_limite_recogida"))
+        programada = dia.isoformat() if dia else None
     return ShelfItem(
         reservation_id=r["id"],
         libro_id=r.get("libro_id") or 0,
@@ -276,6 +369,7 @@ def shelf_item_from_row(r: Dict[str, Any]) -> ShelfItem:
         status=r.get("status", "reservada"),
         fecha_reserva=r.get("created_at"),
         fecha_limite=r.get("fecha_limite_recogida"),
+        fecha_recogida_programada=programada,
         fecha_recogida=r.get("fecha_recogida"),
         fecha_limite_devolucion=r.get("fecha_limite_devolucion"),
         fecha_devuelta=r.get("fecha_devuelta"),
@@ -327,13 +421,32 @@ async def update_reservation_status(
     cambios: Dict[str, Any] = {"status": nuevo_estado, "updated_at": ahora.isoformat()}
 
     if nuevo_estado == "en_prestamo":
-        limite = ahora + timedelta(days=PRESTAMO_DIAS)
+        # Conserva la fecha acordada al reservar, también si el préstamo se acortó.
+        limite_guardado = reserva.get("fecha_limite_devolucion")
+        if limite_guardado:
+            limite_fecha = fecha_bogota(limite_guardado) or (ahora + timedelta(days=PRESTAMO_DIAS)).date()
+            limite = datetime(
+                limite_fecha.year, limite_fecha.month, limite_fecha.day, 23, 59, tzinfo=BOGOTA
+            )
+        else:
+            limite = ahora + timedelta(days=PRESTAMO_DIAS)
         cambios["fecha_recogida"] = ahora.isoformat()
         cambios["fecha_limite_devolucion"] = limite.isoformat()
-        if reserva.get("ejemplar_id"):
-            client.table("ejemplares").update(
-                {"fecha_devolucion": limite.date().isoformat()}
-            ).eq("id", reserva["ejemplar_id"]).execute()
+        ejemplar = (
+            client.table("ejemplares")
+            .select("id")
+            .eq("libro_id", reserva.get("libro_id"))
+            .eq("sede_id", reserva.get("sede_id"))
+            .eq("estado", "disponible")
+            .limit(1)
+            .execute()
+        ).data
+        if ejemplar:
+            cambios["ejemplar_id"] = ejemplar[0]["id"]
+            client.table("ejemplares").update({
+                "estado": "prestado",
+                "fecha_devolucion": limite.date().isoformat(),
+            }).eq("id", ejemplar[0]["id"]).execute()
     elif nuevo_estado == "devuelta":
         cambios["fecha_devuelta"] = ahora.isoformat()
         _liberar_ejemplar(client, reserva.get("ejemplar_id"))
@@ -342,4 +455,76 @@ async def update_reservation_status(
 
     client.table("reservations").update(cambios).eq("id", reservation_id).execute()
     logger.info("Reserva %s: %s -> %s", reservation_id, reserva["status"], nuevo_estado)
+    return _enriquecer(client, [{**reserva, **cambios}])[0]
+
+
+async def reagendar_reserva(
+    reservation_id: str,
+    user_id: str,
+    fecha_recogida: str,
+    acepta_devolucion_anticipada: bool = False,
+) -> Dict[str, Any]:
+    """Cambia el día de recogida de una reserva que aún no se ha retirado.
+
+    Raises:
+        HTTPException: 404, 409 o 422 si la fecha no es válida o choca con otra reserva.
+    """
+    client = get_supabase_client()
+    _expirar_reservas_vencidas(client, user_id)
+    rows = (
+        client.table("reservations")
+        .select("*")
+        .eq("id", reservation_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    ).data
+    if not rows:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Reserva no encontrada.")
+    reserva = rows[0]
+    if reserva["status"] != "reservada":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Solo puedes reagendar una reserva que todavía no has recogido.",
+        )
+    try:
+        recogida = datetime.strptime(fecha_recogida, "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "La fecha no es válida.")
+    error_fecha = validar_fecha_recogida(recogida)
+    if error_fecha:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, error_fecha)
+
+    total, prestamos_ajenos, activas = _contexto_sede(
+        client, reserva["libro_id"], reserva["sede_id"]
+    )
+    plan = plan_prestamo(
+        recogida, activas, total, prestamos_ajenos, excluir_id=reservation_id
+    )
+    titulo = reserva.get("libro_titulo", "")
+    sede = reserva.get("sede_nombre", "")
+    if not plan.posible or plan.devolucion is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            mensaje_choque(titulo, sede, recogida, plan.ocupada_desde),
+        )
+    if plan.anticipada and not acepta_devolucion_anticipada:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {
+                "codigo": "requiere_aceptacion",
+                "mensaje": mensaje_devolucion_anticipada(titulo, sede, recogida, plan.devolucion),
+            },
+        )
+
+    devolucion = plan.devolucion
+    cambios = {
+        "fecha_limite_recogida": _fin_del_dia(recogida).isoformat(),
+        "fecha_limite_devolucion": datetime(
+            devolucion.year, devolucion.month, devolucion.day, 23, 59, tzinfo=BOGOTA
+        ).isoformat(),
+        "updated_at": _now().isoformat(),
+    }
+    client.table("reservations").update(cambios).eq("id", reservation_id).execute()
+    logger.info("Reserva %s reagendada a %s", reservation_id, recogida.isoformat())
     return _enriquecer(client, [{**reserva, **cambios}])[0]

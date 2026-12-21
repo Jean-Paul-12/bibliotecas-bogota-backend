@@ -61,6 +61,7 @@ En **SQL Editor** ejecuta, **en este orden**:
 1. [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql): tablas, pgvector, `match_documents`, RLS.
 2. [`supabase/migrations/0002_reservation_lifecycle.sql`](supabase/migrations/0002_reservation_lifecycle.sql): estados de reserva (`reservada`, `en_prestamo`, `devuelta`, …).
 3. [`supabase/migrations/0003_badges_seen.sql`](supabase/migrations/0003_badges_seen.sql): columna `user_badges.vista` (notificación de insignias nuevas).
+4. [`supabase/migrations/0004_reservation_pickup_date.sql`](supabase/migrations/0004_reservation_pickup_date.sql): día de recogida elegido (`fecha_recogida_programada`).
 
 ### 5. Cargar datos (una sola vez)
 
@@ -134,6 +135,7 @@ Registro/ingreso **solo por correo** (sin contraseña):
 | POST | `/reservations/{pending_id}/confirm` | ✓ | Confirmar la propuesta de reserva |
 | POST | `/reservations/{pending_id}/cancel` | ✓ | Descartar la propuesta |
 | POST | `/reservations/{reservation_id}/estado` | ✓ | Simular `recoger` / `devolver` / `cancelar` |
+| POST | `/reservations/{reservation_id}/reagendar` | ✓ | Cambiar el día de recogida si aún no se retiró |
 | GET | `/me/shelf` | ✓ | Mi Estantería (reservas y su estado) |
 | GET | `/me/passport` | ✓ | Pasaporte Lector (insignias; `nueva` = aún sin felicitar) |
 | POST | `/me/passport/vistas` | ✓ | Marca las insignias nuevas como vistas |
@@ -161,13 +163,15 @@ El agente **propone**, el usuario **confirma** (Human-in-the-Loop). Flujo determ
 
 | Estado | Significado | Transiciones |
 |---|---|---|
-| `reservada` | Confirmada, por recoger. Se guarda **3 días**. | `recoger` → `en_prestamo` · `cancelar` → `cancelada` · 3 días sin recoger → `vencida` |
-| `en_prestamo` | En posesión del usuario. Préstamo de **15 días**. | `devolver` → `devuelta` |
+| `reservada` | Confirmada para el día de recogida elegido (hoy o una fecha). | `recoger` → `en_prestamo` · `cancelar` → `cancelada` · reagendar · si no se recoge ese día → `vencida` |
+| `en_prestamo` | En posesión del usuario. Hasta **15 días**, o antes si otra reserva obliga a devolver anticipado. | `devolver` → `devuelta` |
 | `devuelta` | Préstamo cerrado. | — |
 | `cancelada` / `vencida` | No se llegó a recoger. | — |
 
 - Recoger y devolver se **simulan** desde Mi Estantería (`POST /reservations/{id}/estado`).
-- El ejemplar se marca `prestado` al confirmar y vuelve a `disponible` al devolver, cancelar o vencer.
+- El ejemplar se marca `prestado` al simular la recogida y vuelve a `disponible` al devolver, cancelar o vencer.
+- En la misma sede, si el día pedido ya está reservado, no se confirma y se avisa la fecha. Si el día está libre pero los 15 días chocan con otra reserva, solo se confirma si la persona acepta devolver el día anterior.
+- Otra sede sí se puede reservar: el choque se mira por libro y sede.
 - Reglas: máximo **3 libros activos** y sin reservas duplicadas del mismo libro.
 - Al confirmar la primera reserva se otorga la insignia `primera_reserva`.
 - Si ningún ejemplar está disponible, el agente lo explica y no reserva (la lista de espera no está implementada).
@@ -239,13 +243,12 @@ app/
     rag/                 # embeddings, retriever, ingest
   data/                  # libros.csv, sedes.csv, ejemplares.csv, reglamento.md
 scripts/                 # seed.py, build_catalog_sql.py
-supabase/migrations/     # 0001_init.sql, 0002_reservation_lifecycle.sql, 0003_badges_seen.sql
+supabase/migrations/     # 0001 a 0004 (incluye fecha de recogida)
 docs/                    # AGENT, ARCHITECTURE, GOVERNANCE, INTEGRATIONS
 tests/
 ```
 
 Documentación: [`docs/AGENT.md`](docs/AGENT.md) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/GOVERNANCE.md`](docs/GOVERNANCE.md) · [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md)
-
 ---
 
 ## Despliegue en Render
